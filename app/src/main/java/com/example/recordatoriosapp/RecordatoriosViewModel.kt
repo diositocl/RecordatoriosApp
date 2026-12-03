@@ -6,7 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.recordatoriosapp.data.OrdenRecordatorio
 import com.example.recordatoriosapp.data.UserPreferences
 import com.example.recordatoriosapp.data.UserPreferencesRepository
-import com.example.recordatoriosapp.data.remote.ModoServidorSimulado
+import com.example.recordatoriosapp.data.remote.AuthRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -21,10 +21,10 @@ import java.util.UUID
 
 class RecordatoriosViewModel(
     private val repository: RecordatoriosRepository,
-    private val preferencesRepository: UserPreferencesRepository
+    private val preferencesRepository: UserPreferencesRepository,
+    private val authRepository: AuthRepository
 ) : ViewModel() {
 
-    // Preferencias desde DataStore
     val preferences: StateFlow<UserPreferences> = preferencesRepository.preferences
         .stateIn(
             scope = viewModelScope,
@@ -32,7 +32,6 @@ class RecordatoriosViewModel(
             initialValue = UserPreferences()
         )
 
-    // Listado reactivo combinado con filtros y orden de DataStore
     val listaUiState: StateFlow<ListaRecordatoriosUiState> = combine(
         repository.observarRecordatorios(),
         preferencesRepository.preferences
@@ -61,6 +60,14 @@ class RecordatoriosViewModel(
             initialValue = ListaRecordatoriosUiState.Cargando
         )
 
+    private val _authUiState = MutableStateFlow(
+        AuthUiState(
+            usuarioEmail = authRepository.currentUser?.email,
+            usuarioUid = authRepository.currentUser?.uid
+        )
+    )
+    val authUiState: StateFlow<AuthUiState> = _authUiState.asStateFlow()
+
     private val _syncUiState = MutableStateFlow(SyncUiState())
     val syncUiState: StateFlow<SyncUiState> = _syncUiState.asStateFlow()
 
@@ -68,7 +75,82 @@ class RecordatoriosViewModel(
     val crearUiState: StateFlow<CrearRecordatorioUiState> = _crearUiState.asStateFlow()
 
     init {
-        sincronizar()
+        observarSesion()
+    }
+
+    // Observa cambios de sesion en Firebase Auth
+    private fun observarSesion() {
+        viewModelScope.launch {
+            authRepository.observeAuthState().collect { user ->
+                _authUiState.update {
+                    it.copy(
+                        usuarioEmail = user?.email,
+                        usuarioUid = user?.uid,
+                        cargando = false
+                    )
+                }
+                if (user != null) {
+                    sincronizar()
+                }
+            }
+        }
+    }
+
+    fun actualizarEmail(email: String) {
+        _authUiState.update { it.copy(email = email, error = null) }
+    }
+
+    fun actualizarPassword(password: String) {
+        _authUiState.update { it.copy(password = password, error = null) }
+    }
+
+    fun alternarModoAuth() {
+        _authUiState.update { it.copy(esRegistro = !it.esRegistro, error = null) }
+    }
+
+    fun autenticar() {
+        val estado = _authUiState.value
+        val email = estado.email.trim()
+        val password = estado.password
+
+        if (!email.contains("@") || email.length < 5) {
+            _authUiState.update { it.copy(error = "Ingresa un correo válido") }
+            return
+        }
+        if (password.length < 6) {
+            _authUiState.update { it.copy(error = "La contraseña debe tener al menos 6 caracteres") }
+            return
+        }
+
+        viewModelScope.launch {
+            _authUiState.update { it.copy(cargando = true, error = null) }
+            val resultado = if (estado.esRegistro) {
+                authRepository.register(email, password)
+            } else {
+                authRepository.signIn(email, password)
+            }
+
+            resultado.onSuccess {
+                _authUiState.update { it.copy(cargando = false, password = "", error = null) }
+            }.onFailure { e ->
+                _authUiState.update {
+                    it.copy(
+                        cargando = false,
+                        error = e.localizedMessage ?: "Error de autenticación"
+                    )
+                }
+            }
+        }
+    }
+
+    // Limpia Room antes de cerrar sesion
+    fun cerrarSesion() {
+        viewModelScope.launch {
+            repository.limpiarDatosLocales()
+            authRepository.signOut()
+            _syncUiState.update { SyncUiState() }
+            _authUiState.update { AuthUiState() }
+        }
     }
 
     fun observarPorId(id: String): Flow<Recordatorio?> {
@@ -110,7 +192,6 @@ class RecordatoriosViewModel(
             _crearUiState.update { it.copy(enviando = true, errorGeneral = null) }
 
             try {
-                // ID unico para evitar choques al trabajar sin red
                 val nuevoRecordatorio = Recordatorio(
                     id = UUID.randomUUID().toString(),
                     titulo = estadoActual.titulo.trim(),
@@ -154,9 +235,13 @@ class RecordatoriosViewModel(
         }
     }
 
-    fun cambiarModoServidor(modo: ModoServidorSimulado) {
-        repository.cambiarModoServidor(modo)
-        _syncUiState.update { it.copy(modoServidor = modo) }
+    // Prueba las reglas de seguridad intentando leer otro uid
+    fun probarAccesoOtraCuenta(otroUid: String) {
+        viewModelScope.launch {
+            _syncUiState.update { it.copy(sincronizando = true) }
+            val resultado = repository.probarAccesoOtraCuenta(otroUid)
+            procesarResultadoSync(resultado, "Acceso permitido (revisar reglas)")
+        }
     }
 
     fun limpiarMensajeSync() {
@@ -206,20 +291,20 @@ class RecordatoriosViewModel(
                     )
                 }
             }
-            is SyncOutcome.ErrorServidor -> {
+            is SyncOutcome.SinSesion -> {
                 _syncUiState.update {
                     it.copy(
                         sincronizando = false,
-                        mensaje = "Error del servidor (${outcome.code}). Datos seguros en local.",
+                        mensaje = "Sesión no válida. Inicia sesión nuevamente.",
                         esError = true
                     )
                 }
             }
-            is SyncOutcome.ErrorSolicitud -> {
+            is SyncOutcome.SinPermiso -> {
                 _syncUiState.update {
                     it.copy(
                         sincronizando = false,
-                        mensaje = "Solicitud inválida (${outcome.code}).",
+                        mensaje = "Acceso denegado por reglas de Firestore (PERMISSION_DENIED).",
                         esError = true
                     )
                 }
@@ -228,7 +313,7 @@ class RecordatoriosViewModel(
                 _syncUiState.update {
                     it.copy(
                         sincronizando = false,
-                        mensaje = "Error al procesar la respuesta del servidor.",
+                        mensaje = "Error al sincronizar con Firebase.",
                         esError = true
                     )
                 }
@@ -245,12 +330,13 @@ class RecordatoriosViewModel(
 
 class RecordatoriosViewModelFactory(
     private val repository: RecordatoriosRepository,
-    private val preferencesRepository: UserPreferencesRepository
+    private val preferencesRepository: UserPreferencesRepository,
+    private val authRepository: AuthRepository
 ) : ViewModelProvider.Factory {
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         if (modelClass.isAssignableFrom(RecordatoriosViewModel::class.java)) {
             @Suppress("UNCHECKED_CAST")
-            return RecordatoriosViewModel(repository, preferencesRepository) as T
+            return RecordatoriosViewModel(repository, preferencesRepository, authRepository) as T
         }
         throw IllegalArgumentException("Clase ViewModel desconocida")
     }

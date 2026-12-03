@@ -8,7 +8,7 @@ import androidx.room.TypeConverters
 
 @Database(
     entities = [RecordatorioEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 @TypeConverters(DatabaseConverters::class)
@@ -16,7 +16,6 @@ abstract class AppDatabase : RoomDatabase() {
 
     abstract fun recordatorioDao(): RecordatorioDao
 
-    // Instancia unica de la base de datos
     companion object {
         @Volatile
         private var INSTANCE: AppDatabase? = null
@@ -27,7 +26,9 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "recordatorios.db"
-                ).build()
+                )
+                    .fallbackToDestructiveMigration()
+                    .build()
                 INSTANCE = instance
                 instance
             }

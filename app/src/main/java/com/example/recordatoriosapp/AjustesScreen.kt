@@ -7,24 +7,32 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.recordatoriosapp.data.OrdenRecordatorio
 import com.example.recordatoriosapp.data.UserPreferences
-import com.example.recordatoriosapp.data.remote.ModoServidorSimulado
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AjustesScreen(
     preferences: UserPreferences,
-    modoServidor: ModoServidorSimulado,
+    usuarioEmail: String,
+    usuarioUid: String,
+    mensajeSync: String?,
     onModoOscuroChange: (Boolean) -> Unit,
     onMostrarCompletadosChange: (Boolean) -> Unit,
     onOrdenChange: (OrdenRecordatorio) -> Unit,
-    onModoServidorChange: (ModoServidorSimulado) -> Unit,
+    onProbarOtraCuenta: (String) -> Unit,
+    onCerrarSesion: () -> Unit,
     onVolver: () -> Unit
 ) {
+    var otroUid by remember { mutableStateOf("") }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -47,7 +55,7 @@ fun AjustesScreen(
         ) {
             Text(text = "Preferencias", style = MaterialTheme.typography.titleMedium)
 
-            // Switch modo oscuro
+            // Modo oscuro
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -60,7 +68,7 @@ fun AjustesScreen(
                 )
             }
 
-            // Switch mostrar completados
+            // Mostrar completados
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -92,29 +100,49 @@ fun AjustesScreen(
 
             HorizontalDivider()
 
-            // Selector para probar errores de red en el servidor simulado
-            Text(text = "Simulación de servidor", style = MaterialTheme.typography.titleMedium)
+            // Datos de la cuenta activa
+            Text(text = "Cuenta", style = MaterialTheme.typography.titleMedium)
+            Text(text = "Correo: $usuarioEmail", style = MaterialTheme.typography.bodyMedium)
+            Text(text = "UID: $usuarioUid", style = MaterialTheme.typography.bodySmall)
 
-            val opcionesServidor = listOf(
-                ModoServidorSimulado.NORMAL to "Normal (200 OK)",
-                ModoServidorSimulado.SIN_CONEXION to "Sin conexión",
-                ModoServidorSimulado.TIMEOUT to "Timeout",
-                ModoServidorSimulado.ERROR_500 to "Error servidor (500)",
-                ModoServidorSimulado.ERROR_400 to "Error solicitud (400)"
+            Button(
+                onClick = onCerrarSesion,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error
+                )
+            ) {
+                Text("Cerrar sesión")
+            }
+
+            HorizontalDivider()
+
+            // Prueba de reglas de seguridad de Firestore
+            Text(text = "Prueba de seguridad", style = MaterialTheme.typography.titleMedium)
+            OutlinedTextField(
+                value = otroUid,
+                onValueChange = { otroUid = it },
+                label = { Text("UID de otra cuenta") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
             )
+            OutlinedButton(
+                onClick = {
+                    if (otroUid.isNotBlank()) {
+                        onProbarOtraCuenta(otroUid.trim())
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Probar acceso a otra cuenta")
+            }
 
-            opcionesServidor.forEach { (modo, etiqueta) ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    RadioButton(
-                        selected = modoServidor == modo,
-                        onClick = { onModoServidorChange(modo) }
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(text = etiqueta)
-                }
+            if (mensajeSync != null) {
+                Text(
+                    text = mensajeSync,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
             }
         }
     }

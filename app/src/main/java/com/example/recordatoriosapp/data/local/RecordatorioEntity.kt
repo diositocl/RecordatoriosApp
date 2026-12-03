@@ -22,6 +22,8 @@ enum class SyncStatus {
 data class RecordatorioEntity(
     @PrimaryKey
     val id: String,
+    @ColumnInfo(name = "user_id")
+    val userId: String = "",
     @ColumnInfo(name = "remote_id")
     val remoteId: String?,
     val titulo: String,

@@ -1,7 +1,5 @@
 package com.example.recordatoriosapp
 
-import com.example.recordatoriosapp.data.remote.ModoServidorSimulado
-
 data class CrearRecordatorioUiState(
     val titulo: String = "",
     val descripcion: String = "",
@@ -19,10 +17,22 @@ sealed interface ListaRecordatoriosUiState {
     data class Error(val mensaje: String) : ListaRecordatoriosUiState
 }
 
-// Estado de la sincronizacion y modo de prueba del servidor
+// Estado de sincronizacion con Firebase
 data class SyncUiState(
     val sincronizando: Boolean = false,
     val mensaje: String? = null,
-    val esError: Boolean = false,
-    val modoServidor: ModoServidorSimulado = ModoServidorSimulado.NORMAL
+    val esError: Boolean = false
 )
+
+// Estado de autenticacion
+data class AuthUiState(
+    val email: String = "",
+    val password: String = "",
+    val esRegistro: Boolean = false,
+    val cargando: Boolean = false,
+    val usuarioEmail: String? = null,
+    val usuarioUid: String? = null,
+    val error: String? = null
+) {
+    val sesionActiva: Boolean get() = usuarioUid != null
+}
